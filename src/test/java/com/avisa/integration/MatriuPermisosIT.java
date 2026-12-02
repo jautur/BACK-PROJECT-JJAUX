@@ -90,6 +90,8 @@ class MatriuPermisosIT extends MercatIntegrationTest {
 		fila("POST", "/api/auth/canviar-contrasenya", "{\"userId\":\"{client}\",\"newPassword\":\"novaClau1\"}", N, 200, F, 200, F, F),
 		publica("POST", "/api/auth/demanar-recuperacio", "{\"email\":\"{correuClient}\"}", 200),
 		publica("POST", "/api/auth/restablir-contrasenya", "{\"email\":\"{correuClient}\",\"codi\":\"no-val\",\"novaContrasenya\":\"novaClau1\"}", 400),
+		publica("GET", "/api/auth/verificar-email", null, 400),
+		publica("POST", "/api/auth/reenviar-verificacio", "{\"email\":\"no-existeix@test.es\"}", 400),
 
 		// ---------- Usuaris: amb sessió, i el llistat complet només per a l'admin. El directori públic és /api/professionals
 		nomesAdmin("GET", "/api/users", null, 200),
