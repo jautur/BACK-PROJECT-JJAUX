@@ -66,15 +66,6 @@ public class UsuariService {
 		return catalog.verificarProfessional(id, estat, requesterRol);
 	}
 
-	/**
-	 * Assigna o elimina la fotografia de fons d'un professional.
-	 * @param id Identificador de l'usuari
-	 * @param foto URL de la imatge de fons
-	 * @return Usuari actualitzat
-	 */
-	public Usuari assignarFoto(String id, String foto) {
-		return catalog.assignarFoto(id, foto);
-	}
 
 	/**
 	 * Elimina un compte d'usuari de la plataforma.
@@ -83,6 +74,14 @@ public class UsuariService {
 	 */
 	public boolean delete(String id) {
 		return catalog.deleteUser(id);
+	}
+
+	/**
+	 * Comprova si dos usuaris són el client i el professional d'una tasca acceptada,
+	 * l'única relació que permet veure el contacte de l'altre.
+	 */
+	public boolean comparteixenTascaAcceptada(String usuariA, String usuariB) {
+		return catalog.comparteixenTascaAcceptada(usuariA, usuariB);
 	}
 }
 

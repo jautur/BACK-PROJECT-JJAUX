@@ -27,7 +27,7 @@ class PostgresStartupIT extends PostgresIntegrationTest {
 
 		assertThat(failedMigrations).isZero();
 		assertThat(tables).containsExactlyInAnyOrder(
-			"usuaris", "publicacions", "pressupostos", "tasques", "sollicituds_cancellacio", "avisos", "blacklist_telefons");
+			"usuaris", "publicacions", "pressupostos", "tasques", "sollicituds_cancellacio", "avisos", "blacklist_telefons", "tokens_verificacio_email");
 	}
 
 	@Test

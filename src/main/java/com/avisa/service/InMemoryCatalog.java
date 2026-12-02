@@ -25,6 +25,7 @@ import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -38,9 +39,14 @@ public class InMemoryCatalog {
 	private static final String TELEFON_BLOQUEJAT = "Aquest número de telèfon no es pot utilitzar a la plataforma.";
 
 	private final JdbcTemplate jdbcTemplate;
+	private final PasswordEncoder passwordEncoder;
 
-	public InMemoryCatalog(JdbcTemplate jdbcTemplate) {
+	/** Hash d'una contrasenya qualsevol: fa que un correu inexistent tarde el mateix que un d'existent. */
+	private static final String HASH_DE_PERDRE_TEMPS = "$2a$10$n5f0jmVZUnF5mzfnxuBFUOaUGBZ.MDhQug1rbtTUoeCyj/3rTUE8K";
+
+	public InMemoryCatalog(JdbcTemplate jdbcTemplate, PasswordEncoder passwordEncoder) {
 		this.jdbcTemplate = jdbcTemplate;
+		this.passwordEncoder = passwordEncoder;
 	}
 
 	// ==========================================
@@ -48,6 +54,12 @@ public class InMemoryCatalog {
 	// ==========================================
 
 	private Usuari mapUsuari(java.sql.ResultSet rs) throws java.sql.SQLException {
+		boolean emailVerificat = true;
+		try {
+			emailVerificat = rs.getBoolean("email_verificat");
+		} catch (java.sql.SQLException ignored) {
+			// Columna opcional si no està en algun mock antic
+		}
 		return new Usuari(
 			rs.getString("id"),
 			rs.getString("nom"),
@@ -59,9 +71,9 @@ public class InMemoryCatalog {
 			null,
 			rs.getBoolean("verificat"),
 			rs.getBoolean("sollicitud_verificacio"),
-			rs.getString("foto"),
-			rs.getString("foto_perfil"),
-			rs.getString("logo")
+			rs.getString("foto_url"),
+			rs.getString("logo_url"),
+			emailVerificat
 		);
 	}
 
@@ -71,7 +83,7 @@ public class InMemoryCatalog {
 	 */
 	public List<Usuari> users() {
 		return jdbcTemplate.query(
-			"SELECT id::text AS id, nom, email, rol, telefon, bio, COALESCE(percentil, 3) AS percentil, COALESCE(verificat, FALSE) AS verificat, COALESCE(sollicitud_verificacio, FALSE) AS sollicitud_verificacio, foto, foto_perfil, logo FROM usuaris ORDER BY created_at",
+			"SELECT id::text AS id, nom, email, rol, telefon, bio, COALESCE(percentil, 3) AS percentil, COALESCE(verificat, FALSE) AS verificat, COALESCE(sollicitud_verificacio, FALSE) AS sollicitud_verificacio, foto_url, logo_url, COALESCE(email_verificat, FALSE) AS email_verificat FROM usuaris ORDER BY created_at",
 			(rs, rowNum) -> mapUsuari(rs)
 		);
 	}
@@ -83,7 +95,7 @@ public class InMemoryCatalog {
 	 */
 	public Optional<Usuari> findUserById(String id) {
 		List<Usuari> res = jdbcTemplate.query(
-			"SELECT id::text AS id, nom, email, rol, telefon, bio, COALESCE(percentil, 3) AS percentil, COALESCE(verificat, FALSE) AS verificat, COALESCE(sollicitud_verificacio, FALSE) AS sollicitud_verificacio, foto, foto_perfil, logo FROM usuaris WHERE id::text = ? OR LOWER(nom) = LOWER(?) OR LOWER(email) = LOWER(?)",
+			"SELECT id::text AS id, nom, email, rol, telefon, bio, COALESCE(percentil, 3) AS percentil, COALESCE(verificat, FALSE) AS verificat, COALESCE(sollicitud_verificacio, FALSE) AS sollicitud_verificacio, foto_url, logo_url, COALESCE(email_verificat, FALSE) AS email_verificat FROM usuaris WHERE id::text = ? OR LOWER(nom) = LOWER(?) OR LOWER(email) = LOWER(?)",
 			(rs, rowNum) -> mapUsuari(rs),
 			id, id, id
 		);
@@ -97,7 +109,7 @@ public class InMemoryCatalog {
 	 */
 	public Optional<Usuari> findUserByEmail(String email) {
 		List<Usuari> res = jdbcTemplate.query(
-			"SELECT id::text AS id, nom, email, rol, telefon, bio, COALESCE(percentil, 3) AS percentil, COALESCE(verificat, FALSE) AS verificat, COALESCE(sollicitud_verificacio, FALSE) AS sollicitud_verificacio, foto, foto_perfil, logo FROM usuaris WHERE LOWER(email) = LOWER(?)",
+			"SELECT id::text AS id, nom, email, rol, telefon, bio, COALESCE(percentil, 3) AS percentil, COALESCE(verificat, FALSE) AS verificat, COALESCE(sollicitud_verificacio, FALSE) AS sollicitud_verificacio, foto_url, logo_url, COALESCE(email_verificat, FALSE) AS email_verificat FROM usuaris WHERE LOWER(email) = LOWER(?)",
 			(rs, rowNum) -> mapUsuari(rs),
 			email
 		);
@@ -105,18 +117,21 @@ public class InMemoryCatalog {
 	}
 
 	/**
-	 * Autentica un usuari validant el seu correu i contrasenya a PostgreSQL.
+	 * Autentica un usuari comprovant la contrasenya contra el seu hash BCrypt.
 	 * @param email Correu electrònic d'accés
 	 * @param password Contrasenya
 	 * @return Optional amb l'usuari autenticat
 	 */
 	public Optional<Usuari> authenticate(String email, String password) {
-		List<Usuari> res = jdbcTemplate.query(
-			"SELECT id::text AS id, nom, email, rol, telefon, bio, COALESCE(percentil, 3) AS percentil, COALESCE(verificat, FALSE) AS verificat, COALESCE(sollicitud_verificacio, FALSE) AS sollicitud_verificacio, foto, foto_perfil, logo FROM usuaris WHERE LOWER(email) = LOWER(?) AND (password = ? OR ? IS NULL)",
-			(rs, rowNum) -> mapUsuari(rs),
-			email, password, password
-		);
-		return res.stream().findFirst();
+		if (email == null || password == null || password.isEmpty()) {
+			return Optional.empty();
+		}
+		List<String> hash = jdbcTemplate.queryForList("SELECT password FROM usuaris WHERE LOWER(email) = LOWER(?)", String.class, email);
+		if (hash.isEmpty()) {
+			passwordEncoder.matches(password, HASH_DE_PERDRE_TEMPS);
+			return Optional.empty();
+		}
+		return passwordEncoder.matches(password, hash.get(0)) ? findUserByEmail(email) : Optional.empty();
 	}
 
 	/**
@@ -167,26 +182,13 @@ public class InMemoryCatalog {
 			}
 		}
 
-		String fotoFinal = (nou.foto() != null) ? (nou.foto().trim().isBlank() ? null : nou.foto().trim()) : actual.foto();
-
 		jdbcTemplate.update(
-			"UPDATE usuaris SET nom = ?, telefon = ?, bio = ?, percentil = ?, foto = ? WHERE id = ?::uuid",
-			nou.nom(), nou.telefon(), nou.bio(), percentilFinal, fotoFinal, actual.id()
+			"UPDATE usuaris SET nom = ?, telefon = ?, bio = ?, percentil = ? WHERE id = ?::uuid",
+			nou.nom(), nou.telefon(), nou.bio(), percentilFinal, actual.id()
 		);
 		return findUserById(actual.id()).orElse(nou);
 	}
 
-	/**
-	 * Assigna o elimina la fotografia d'un professional.
-	 * @param id Identificador de l'usuari
-	 * @param foto URL de la fotografia (o buit per esborrar-la)
-	 * @return Usuari actualitzat
-	 */
-	public Usuari assignarFoto(String id, String foto) {
-		String clean = (foto != null && !foto.trim().isBlank()) ? foto.trim() : null;
-		jdbcTemplate.update("UPDATE usuaris SET foto = ? WHERE id::text = ?", clean, id);
-		return findUserById(id).orElseThrow(() -> new IllegalArgumentException("Usuari no trobat"));
-	}
 
 	/**
 	 * Actualitza la contrasenya d'un usuari directament a la base de dades.
@@ -195,7 +197,7 @@ public class InMemoryCatalog {
 	 * @param newPassword Nova contrasenya
 	 */
 	public void changePassword(String id, String newPassword) {
-		int rows = jdbcTemplate.update("UPDATE usuaris SET password = ? WHERE id::text = ?", newPassword, id);
+		int rows = jdbcTemplate.update("UPDATE usuaris SET password = ? WHERE id::text = ?", passwordEncoder.encode(newPassword), id);
 		if (rows == 0) {
 			throw new IllegalArgumentException("Usuari no trobat");
 		}
@@ -278,13 +280,51 @@ public class InMemoryCatalog {
 		String rol = request.rol().toUpperCase(Locale.ROOT);
 		try {
 			jdbcTemplate.update(
-				"INSERT INTO usuaris (id, nom, email, password, rol, telefon) VALUES (?::uuid, ?, ?, ?, ?, ?)",
-				id, request.nom(), request.email(), request.password(), rol, request.telefon()
+				"INSERT INTO usuaris (id, nom, email, password, rol, telefon, email_verificat) VALUES (?::uuid, ?, ?, ?, ?, ?, FALSE)",
+				id, request.nom(), request.email(), passwordEncoder.encode(request.password()), rol, request.telefon()
 			);
 		} catch (DuplicateKeyException e) {
 			throw new IllegalArgumentException("El correu electrònic '" + request.email() + "' ja està en ús.");
 		}
-		return new Usuari(id, request.nom(), request.email(), rol, request.telefon(), null, 3);
+		return new Usuari(id, request.nom(), request.email(), rol, request.telefon(), null, 3, null, false, false, null, null, false);
+	}
+
+	/**
+	 * Desa un nou token de verificació d'email per a un usuari, eliminant-ne els anteriors.
+	 */
+	public void guardarTokenVerificacioEmail(String usuariId, String token, java.time.Instant caducitat) {
+		jdbcTemplate.update("DELETE FROM tokens_verificacio_email WHERE usuari_id = ?::uuid", usuariId);
+		jdbcTemplate.update(
+			"INSERT INTO tokens_verificacio_email (usuari_id, token, caducitat) VALUES (?::uuid, ?, ?)",
+			usuariId, token, java.sql.Timestamp.from(caducitat)
+		);
+	}
+
+	/**
+	 * Cerca l'usuari associat a un token de verificació d'email que no hagi caducat.
+	 */
+	public Optional<Usuari> trobarUsuariPerTokenVerificacio(String token, java.time.Instant ara) {
+		if (token == null || token.isBlank()) {
+			return Optional.empty();
+		}
+		List<String> usuariIds = jdbcTemplate.query(
+			"SELECT usuari_id::text FROM tokens_verificacio_email WHERE token = ? AND caducitat > ?",
+			(rs, rowNum) -> rs.getString("usuari_id"),
+			token.trim(), java.sql.Timestamp.from(ara)
+		);
+		if (usuariIds.isEmpty()) {
+			return Optional.empty();
+		}
+		return findUserById(usuariIds.get(0));
+	}
+
+	/**
+	 * Marca l'email d'un usuari com a verificat i elimina els seus tokens de verificació pendents.
+	 */
+	public void marcarEmailComVerificat(String usuariId) {
+		jdbcTemplate.update("UPDATE usuaris SET email_verificat = TRUE WHERE id = ?::uuid", usuariId);
+		jdbcTemplate.update("DELETE FROM tokens_verificacio_email WHERE usuari_id = ?::uuid", usuariId);
+		addAvis(usuariId, "El teu compte de correu electrònic ha estat verificat correctament. Benvingut/da a AVISA!");
 	}
 
 	// ==========================================
@@ -510,6 +550,24 @@ public class InMemoryCatalog {
 
 	/** Una sol·licitud no acceptada encara no és treball acordat: es consulta a /api/interessos. */
 	private static final String TASCA_ACORDADA = "t.estat NOT IN ('SOLLICITADA', 'REBUTJADA', 'RETIRADA') ";
+
+	/**
+	 * Comprova si dos usuaris són el client i el professional d'una tasca acceptada i no cancel·lada.
+	 * Només llavors es poden veure el contacte: són els mateixos estats en què el mostren les pantalles.
+	 */
+	public boolean comparteixenTascaAcceptada(String usuariA, String usuariB) {
+		Optional<UUID> a = uuid(usuariA);
+		Optional<UUID> b = uuid(usuariB);
+		if (a.isEmpty() || b.isEmpty()) {
+			return false;
+		}
+		Integer total = jdbcTemplate.queryForObject(
+			"SELECT COUNT(*) FROM tasques t WHERE t.estat IN ('EN_CURS', 'EN_REVISIO', 'FINALITZADA') "
+				+ "AND ((t.client_id = ? AND t.professional_id = ?) OR (t.client_id = ? AND t.professional_id = ?))",
+			Integer.class, a.get(), b.get(), b.get(), a.get()
+		);
+		return total != null && total > 0;
+	}
 
 	private static final Map<String, String> ETIQUETES_TASCA = Map.of(
 		"SOLLICITADA", "Sol·licitada",
@@ -857,6 +915,16 @@ public class InMemoryCatalog {
 	}
 
 	/**
+	 * Obté el destinatari d'un avís.
+	 * @param id Identificador de l'avís
+	 * @return Identificador del destinatari, buit si l'avís no existeix
+	 */
+	public Optional<String> destinatariAvis(String id) {
+		return jdbcTemplate.queryForList("SELECT destinatari_id::text FROM avisos WHERE id::text = ?", String.class, id)
+			.stream().findFirst();
+	}
+
+	/**
 	 * Crea un nou avís o notificació per a un usuari sense enllaç explícit (auto-detectat).
 	 */
 	public Avis addAvis(String usuariId, String missatge) {
@@ -1171,43 +1239,34 @@ public class InMemoryCatalog {
 	 * o l'administrador poden visualitzar els pressupostos.
 	 * Els professionals només poden veure la seua pròpia oferta, no les dels competidors.
 	 */
-	public List<Pressupost> findPressupostosByIncidenciaSecure(String incidenciaId, String requesterId, String requesterNom, String requesterRol) {
+	public List<Pressupost> findPressupostosByIncidenciaSecure(String incidenciaId, String requesterId, String requesterRol) {
 		List<Pressupost> all = findPressupostosByIncidencia(incidenciaId);
 		if (all.isEmpty()) return List.of();
 
 		boolean isAdmin = (requesterRol != null && requesterRol.equalsIgnoreCase("admin"));
 		if (isAdmin) return all;
 
-		if ((requesterId == null || requesterId.isBlank()) && (requesterNom == null || requesterNom.isBlank())) {
+		if (requesterId == null || requesterId.isBlank()) {
 			return List.of();
 		}
 
-		boolean isClientOwner = isClientOwnerOfIncidencia(incidenciaId, requesterId, requesterNom);
-		if (isClientOwner) {
+		if (isClientOwnerOfIncidencia(incidenciaId, requesterId)) {
 			// El client titular veu tots els pressupostos rebuts per al seu anunci
 			return all;
 		}
 
 		// Si és un professional, només veu el seu propi pressupost
-		final String rId = requesterId != null ? requesterId.trim().toLowerCase() : "";
-		final String rNom = requesterNom != null ? requesterNom.trim().toLowerCase() : "";
-
 		return all.stream()
-			.filter(p -> {
-				String pId = p.professionalId() != null ? p.professionalId().trim().toLowerCase() : "";
-				String pNom = p.professionalNom() != null ? p.professionalNom().trim().toLowerCase() : "";
-				return (!rId.isEmpty() && rId.equals(pId)) || (!rNom.isEmpty() && rNom.equals(pNom));
-			})
+			.filter(p -> requesterId.equalsIgnoreCase(p.professionalId()))
 			.toList();
 	}
 
 	/**
 	 * Comprova si l'usuari és el client titular d'una incidència.
 	 */
-	public boolean isClientOwnerOfIncidencia(String incidenciaId, String requesterId, String requesterNom) {
+	public boolean isClientOwnerOfIncidencia(String incidenciaId, String requesterId) {
 		return findIncidenciaById(incidenciaId)
-			.map(inc -> (requesterId != null && requesterId.equalsIgnoreCase(inc.clientId()))
-				|| (requesterNom != null && requesterNom.equalsIgnoreCase(inc.clientNom())))
+			.map(inc -> requesterId != null && requesterId.equalsIgnoreCase(inc.clientId()))
 			.orElse(false);
 	}
 
@@ -1226,16 +1285,15 @@ public class InMemoryCatalog {
 	/**
 	 * Comprova si un usuari és un dels 2 implicats en aquest pressupost o administrador.
 	 */
-	public boolean isUserInvolvedInPressupost(Pressupost p, String requesterId, String requesterNom, String requesterRol) {
+	public boolean isUserInvolvedInPressupost(Pressupost p, String requesterId, String requesterRol) {
 		if (requesterRol != null && requesterRol.equalsIgnoreCase("admin")) return true;
-		if (requesterId == null && requesterNom == null) return false;
+		if (requesterId == null) return false;
 
 		// 1. És el professional emissor?
-		if (requesterId != null && requesterId.equalsIgnoreCase(p.professionalId())) return true;
-		if (requesterNom != null && requesterNom.equalsIgnoreCase(p.professionalNom())) return true;
+		if (requesterId.equalsIgnoreCase(p.professionalId())) return true;
 
 		// 2. És el client titular de la incidència?
-		return isClientOwnerOfIncidencia(p.incidenciaId(), requesterId, requesterNom);
+		return isClientOwnerOfIncidencia(p.incidenciaId(), requesterId);
 	}
 
 	/**

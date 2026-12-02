@@ -55,6 +55,23 @@ public class GlobalExceptionHandler {
         return error(HttpStatus.FORBIDDEN, ex.getMessage());
     }
 
+    @ExceptionHandler(com.avisa.service.MassaIntentsException.class)
+    public ResponseEntity<Map<String, Object>> handleMassaIntents(com.avisa.service.MassaIntentsException ex) {
+        ResponseEntity<Map<String, Object>> resposta = error(HttpStatus.TOO_MANY_REQUESTS, ex.getMessage());
+        return ResponseEntity.status(resposta.getStatusCode()).header("Retry-After", String.valueOf(ex.minuts() * 60)).body(resposta.getBody());
+    }
+
+    @ExceptionHandler(com.avisa.imatges.ImatgeNoValidaException.class)
+    public ResponseEntity<Map<String, Object>> handleImatgeNoValida(com.avisa.imatges.ImatgeNoValidaException ex) {
+        return error(ex.massaGran() ? HttpStatus.PAYLOAD_TOO_LARGE : HttpStatus.BAD_REQUEST, ex.getMessage());
+    }
+
+    /** El fitxer passa del límit del multipart (el mateix AVISA_IMATGES_MAX_BYTES) abans d'arribar al controlador. */
+    @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException.class)
+    public ResponseEntity<Map<String, Object>> handleMaxUploadSize(org.springframework.web.multipart.MaxUploadSizeExceededException ex) {
+        return error(HttpStatus.PAYLOAD_TOO_LARGE, "El fitxer és massa gran.");
+    }
+
     @ExceptionHandler(IllegalStateException.class)
     public ResponseEntity<Map<String, Object>> handleIllegalStateException(IllegalStateException ex) {
         return error(HttpStatus.CONFLICT, ex.getMessage());

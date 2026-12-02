@@ -6,7 +6,6 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import java.security.Principal;
 import java.util.List;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.CrossOrigin;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -20,7 +19,6 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequestMapping("/api/resenyes")
-@CrossOrigin(originPatterns = "*")
 @Tag(name = "Ressenyes", description = "Opinions i puntuacions de servei a professionals")
 public class ResenyaController {
 
@@ -69,7 +67,7 @@ public class ResenyaController {
 	 * @return Ressenya desada
 	 */
 	@PostMapping
-	public ResponseEntity<Resenya> create(@RequestBody Resenya resenya, Principal principal) {
+	public ResponseEntity<Resenya> create(@jakarta.validation.Valid @RequestBody Resenya resenya, Principal principal) {
 		Resenya created = resenyaService.create(resenya, Sollicitant.id(principal));
 		return ResponseEntity.ok(created);
 	}

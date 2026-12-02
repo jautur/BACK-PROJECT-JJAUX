@@ -11,12 +11,13 @@ import com.avisa.service.AuthService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import java.security.Principal;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.CrossOrigin;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -25,7 +26,6 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequestMapping("/api/auth")
-@CrossOrigin(originPatterns = "*")
 @Tag(name = "Autenticació", description = "Endpoints d'inici de sessió, registre, obtenció de JWT i canvi de contrasenya")
 public class AuthController {
 
@@ -36,14 +36,14 @@ public class AuthController {
 	}
 
 	/**
-	 * Retorna la informació de l'usuari de la sessió actual.
+	 * Retorna la informació de l'usuari del token.
 	 * Endpoint: GET /api/auth/me
 	 * @return Usuari actualment autenticat
 	 */
 	@GetMapping("/me")
-	@Operation(summary = "Obtenir usuari actual", description = "Retorna l'usuari actiu de la sessió")
-	public ResponseEntity<Usuari> me() {
-		return authService.getActiveUser()
+	@Operation(summary = "Obtenir usuari actual", description = "Retorna l'usuari del token de la sessió")
+	public ResponseEntity<Usuari> me(Principal principal) {
+		return authService.usuariActual(Sollicitant.id(principal))
 			.map(ResponseEntity::ok)
 			.orElse(ResponseEntity.notFound().build());
 	}
@@ -88,18 +88,16 @@ public class AuthController {
 	}
 
 	/**
-	 * Permet canviar la contrasenya d'un usuari.
+	 * Permet canviar la contrasenya pròpia o, a un administrador, la de qualsevol usuari.
 	 * Endpoint: POST /api/auth/canviar-contrasenya
 	 * @param request Objecte amb userId i la nova contrasenya validada
 	 * @return Missatge de confirmació o error si les dades són invàlides
 	 */
 	@PostMapping("/canviar-contrasenya")
-	@Operation(summary = "Canviar contrasenya", description = "Actualitza la contrasenya d'un usuari validant longitud mínima")
-	public ResponseEntity<String> changePassword(@Valid @RequestBody PasswordChangeRequest request) {
-		if (request.userId() == null || request.userId().isBlank()) {
-			return ResponseEntity.badRequest().body("L'identificador d'usuari és obligatori.");
-		}
-		if (request.newPassword() == null || request.newPassword().trim().length() < 6) {
+	@Operation(summary = "Canviar contrasenya", description = "Actualitza la contrasenya pròpia, o la de qualsevol usuari si qui ho demana és administrador")
+	public ResponseEntity<String> changePassword(@Valid @RequestBody PasswordChangeRequest request, Principal principal) {
+		Sollicitant.exigirUnDelsOAdmin(principal, request.userId());
+		if (request.newPassword().trim().length() < 6) {
 			return ResponseEntity.badRequest().body("La nova contrasenya ha de tenir com a mínim 6 caràcters.");
 		}
 		authService.changePassword(request.userId(), request.newPassword().trim());
@@ -133,5 +131,45 @@ public class AuthController {
 			return ResponseEntity.badRequest().body(resp);
 		}
 		return ResponseEntity.ok(resp);
+	}
+
+	/**
+	 * Verifica el compte d'un usuari mitjançant el token rebut per correu electrònic.
+	 * Endpoint: GET /api/auth/verificar-email?token=...
+	 */
+	@GetMapping("/verificar-email")
+	@Operation(summary = "Verificar compte per correu electrònic", description = "Valida el token de verificació enviat per email i activa el compte")
+	public ResponseEntity<java.util.Map<String, Object>> verificarEmail(@RequestParam("token") String token) {
+		return authService.verificarEmail(token)
+			.map(u -> ResponseEntity.ok(java.util.Map.<String, Object>of(
+				"success", true,
+				"message", "El teu compte ha estat verificat correctament.",
+				"user", u
+			)))
+			.orElseGet(() -> ResponseEntity.badRequest().body(java.util.Map.<String, Object>of(
+				"success", false,
+				"message", "El token de verificació no és vàlid o ha caducat."
+			)));
+	}
+
+	/**
+	 * Reenvia el correu de verificació d'email a l'adreça indicada si el compte encara no està verificat.
+	 * Endpoint: POST /api/auth/reenviar-verificacio
+	 */
+	@PostMapping("/reenviar-verificacio")
+	@Operation(summary = "Reenviar correu de verificació", description = "Genera un nou token i torna a enviar l'email de verificació")
+	public ResponseEntity<java.util.Map<String, Object>> reenviarVerificacio(@RequestBody java.util.Map<String, String> body) {
+		String email = body.get("email");
+		boolean enviat = authService.reenviarEmailVerificacio(email);
+		if (enviat) {
+			return ResponseEntity.ok(java.util.Map.of(
+				"success", true,
+				"message", "S'ha enviat un nou correu de verificació a la teva adreça."
+			));
+		}
+		return ResponseEntity.badRequest().body(java.util.Map.of(
+			"success", false,
+			"message", "No s'ha pogut reenviar el correu. Comprova que l'adreça sigui correcta i que el compte no estigui ja verificat."
+		));
 	}
 }

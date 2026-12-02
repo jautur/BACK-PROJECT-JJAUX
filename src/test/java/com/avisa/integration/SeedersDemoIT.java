@@ -14,11 +14,14 @@ import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
-@ActiveProfiles("demo")
+@ActiveProfiles({"dev", "demo"})
 class SeedersDemoIT extends PostgresIntegrationTest {
 
 	@Autowired
 	private JdbcTemplate jdbc;
+
+	@Autowired
+	private com.avisa.config.AdminSeeder adminSeeder;
 
 	@Autowired
 	private DevUsersSeeder devSeeder;
@@ -32,6 +35,7 @@ class SeedersDemoIT extends PostgresIntegrationTest {
 	@BeforeEach
 	void baseDeDemo() {
 		jdbc.execute("TRUNCATE usuaris, blacklist_telefons CASCADE");
+		adminSeeder.run(new DefaultApplicationArguments());
 		devSeeder.run(new DefaultApplicationArguments());
 		demoSeeder.run(new DefaultApplicationArguments());
 	}

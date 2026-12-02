@@ -7,7 +7,6 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import java.security.Principal;
 import java.util.List;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.CrossOrigin;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -25,7 +24,6 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequestMapping("/api/tasks")
-@CrossOrigin(originPatterns = "*")
 @Tag(name = "Tasques", description = "Cicle de vida de tasques privades, seguiment, finalització i avaluacions")
 public class TascaController {
 
@@ -36,48 +34,63 @@ public class TascaController {
 	}
 
 	/**
-	 * Llistar totes les tasques de la plataforma.
+	 * Llistar tasques: totes per a un administrador, les pròpies per a la resta.
 	 * Endpoint: GET /api/tasks
-	 * @return Llista de tasques
+	 * @return Llista de tasques que pot veure qui pregunta
 	 */
 	@GetMapping
-	public List<Tasca> list() {
-		return tascaService.list();
+	public List<Tasca> list(Principal principal) {
+		String actor = Sollicitant.id(principal);
+		if (Sollicitant.esAdmin(principal)) {
+			return tascaService.list();
+		}
+		// Les tasques són privades: cadascú veu les seues, com a client o com a professional
+		return tascaService.list().stream()
+			.filter(t -> actor.equalsIgnoreCase(t.clientId()) || actor.equalsIgnoreCase(t.professionalId()))
+			.toList();
 	}
 
 	/**
-	 * Obtenir el detall d'una tasca concreta pel seu ID.
+	 * Obtenir el detall d'una tasca o d'una incidència pel seu ID.
+	 * Una incidència és pública al mercat; una tasca només la veuen les seues dues parts i un administrador.
 	 * Endpoint: GET /api/tasks/{id}
-	 * @param id Identificador de la tasca (ex: 'T-101')
+	 * @param id Identificador de la tasca o incidència
 	 * @return La tasca o 404 Not Found si no existeix
 	 */
 	@GetMapping("/{id}")
-	public ResponseEntity<Tasca> getById(@PathVariable String id) {
+	public ResponseEntity<Tasca> getById(@PathVariable String id, Principal principal) {
 		return tascaService.findTaskOrIncidenciaById(id)
-			.map(ResponseEntity::ok)
+			.map(tasca -> {
+				if (!"incidencia".equals(tasca.tipus())) {
+					Sollicitant.exigirUnDelsOAdmin(principal, tasca.clientId(), tasca.professionalId());
+				}
+				return ResponseEntity.ok(tasca);
+			})
 			.orElse(ResponseEntity.notFound().build());
 	}
 
 	/**
-	 * Llistar les tasques creades per un client concret pel seu nom.
-	 * Endpoint: GET /api/tasks/client/{clientNom}
-	 * @param clientNom Nom de l'usuari client
-	 * @return Llista de tasques publicades per aquell client
+	 * Llistar les tasques d'un client: el mateix client o un administrador.
+	 * Endpoint: GET /api/tasks/client/{clientId}
+	 * @param clientId Identificador de l'usuari client
+	 * @return Llista de tasques d'aquell client
 	 */
-	@GetMapping("/client/{clientNom}")
-	public List<Tasca> listByClient(@PathVariable String clientNom) {
-		return tascaService.listByClient(clientNom);
+	@GetMapping("/client/{clientId}")
+	public List<Tasca> listByClient(@PathVariable String clientId, Principal principal) {
+		Sollicitant.exigirUnDelsOAdmin(principal, clientId);
+		return tascaService.listByClient(clientId);
 	}
 
 	/**
-	 * Llistar les tasques assignades a un professional concret (on ja convergeixen client i professional).
-	 * Endpoint: GET /api/tasks/professional/{professionalNom}
-	 * @param professionalNom Nom del professional
+	 * Llistar les tasques assignades a un professional: el mateix professional o un administrador.
+	 * Endpoint: GET /api/tasks/professional/{professionalId}
+	 * @param professionalId Identificador del professional
 	 * @return Llista de tasques on el professional ha estat assignat
 	 */
-	@GetMapping("/professional/{professionalNom}")
-	public List<Tasca> listByProfessional(@PathVariable String professionalNom) {
-		return tascaService.listByProfessional(professionalNom);
+	@GetMapping("/professional/{professionalId}")
+	public List<Tasca> listByProfessional(@PathVariable String professionalId, Principal principal) {
+		Sollicitant.exigirUnDelsOAdmin(principal, professionalId);
+		return tascaService.listByProfessional(professionalId);
 	}
 
 	/**
@@ -91,7 +104,7 @@ public class TascaController {
 	@PostMapping("/{id}/finalitzar")
 	public ResponseEntity<Tasca> markAsCompleted(
 		@PathVariable String id,
-		@RequestBody(required = false) FinalitzarTascaRequest body,
+		@jakarta.validation.Valid @RequestBody(required = false) FinalitzarTascaRequest body,
 		Principal principal
 	) {
 		Integer valoracio = body != null ? body.valoracio() : null;
@@ -111,7 +124,7 @@ public class TascaController {
 	@PostMapping("/{id}/avaluar")
 	public ResponseEntity<Tasca> evaluateTask(
 		@PathVariable String id,
-		@RequestBody FinalitzarTascaRequest body,
+		@jakarta.validation.Valid @RequestBody FinalitzarTascaRequest body,
 		Principal principal
 	) {
 		return tascaService.evaluate(id, Sollicitant.id(principal), body.valoracio(), body.comentari())
@@ -131,13 +144,14 @@ public class TascaController {
 	}
 
 	/**
-	 * Filtrar tasques per una categoria específica (ex: 'Web', 'Branding', 'Multimèdia').
+	 * Filtrar tasques per una categoria específica (només administrador: són tasques de tothom).
 	 * Endpoint: GET /api/tasks/categoria/{categoria}
 	 * @param categoria Nom de la categoria
 	 * @return Llista de tasques d'aquella categoria
 	 */
 	@GetMapping("/categoria/{categoria}")
-	public List<Tasca> listByCategory(@PathVariable String categoria) {
+	public List<Tasca> listByCategory(@PathVariable String categoria, Principal principal) {
+		Sollicitant.exigirAdmin(principal);
 		return tascaService.listByCategory(categoria);
 	}
 

@@ -14,7 +14,9 @@ import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
+// Sense AVISA_ADMIN_PASSWORD: en dev l'admin es crea amb la contrasenya de proves
 @ActiveProfiles("dev")
+@org.springframework.test.context.TestPropertySource(properties = "avisa.admin.password=")
 class SeedersDevIT extends PostgresIntegrationTest {
 
 	@Autowired
@@ -24,11 +26,15 @@ class SeedersDevIT extends PostgresIntegrationTest {
 	private DevUsersSeeder seeder;
 
 	@Autowired
+	private com.avisa.config.AdminSeeder adminSeeder;
+
+	@Autowired
 	private AuthService authService;
 
 	@BeforeEach
 	void baseAmbElsUsuarisDeProva() {
 		jdbc.execute("TRUNCATE usuaris, blacklist_telefons CASCADE");
+		adminSeeder.run(new DefaultApplicationArguments());
 		seeder.run(new DefaultApplicationArguments());
 	}
 
@@ -51,12 +57,12 @@ class SeedersDevIT extends PostgresIntegrationTest {
 	@Test
 	@DisplayName("Tornar a executar el seeder no sobreescriu els canvis de l'usuari")
 	void noSobreescriu() {
-		jdbc.update("UPDATE usuaris SET password = 'nova', bio = 'la meua bio', nom = 'Nom editat', percentil = 50 WHERE email = 'pro'");
+		jdbc.update("UPDATE usuaris SET password = ?, bio = 'la meua bio', nom = 'Nom editat', percentil = 50 WHERE email = 'pro'", ContrasenyaDeProva.HASH);
 
 		seeder.run(new DefaultApplicationArguments());
 
 		assertThat(jdbc.queryForObject("SELECT password || '|' || bio || '|' || nom || '|' || percentil FROM usuaris WHERE email = 'pro'", String.class))
-			.isEqualTo("nova|la meua bio|Nom editat|50");
+			.isEqualTo(ContrasenyaDeProva.HASH + "|la meua bio|Nom editat|50");
 		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM usuaris", Integer.class)).isEqualTo(3);
 	}
 }
