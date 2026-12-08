@@ -101,10 +101,12 @@ public class AuthController {
 		if (nova.length() < 6) {
 			return ResponseEntity.badRequest().body("La nova contrasenya ha de tenir com a mínim 6 caràcters.");
 		}
-		if (Sollicitant.id(principal).equalsIgnoreCase(request.userId())) {
-			authService.changePassword(request.userId(), request.currentPassword(), nova);
+		// userId pot arribar com a id, nom o correu: es compara l'id real, si no un admin evitaria enviar la seua contrasenya actual
+		String usuariId = authService.resoldreId(request.userId());
+		if (Sollicitant.id(principal).equalsIgnoreCase(usuariId)) {
+			authService.changePassword(usuariId, request.currentPassword(), nova);
 		} else {
-			authService.changePasswordAsAdmin(request.userId(), nova);
+			authService.changePasswordAsAdmin(usuariId, nova);
 		}
 		return ResponseEntity.ok("Contrasenya actualitzada correctament.");
 	}

@@ -112,6 +112,10 @@ class ContrasenyesIT extends MercatIntegrationTest {
 
 		mvc.perform(postCom(admin, "/api/auth/canviar-contrasenya", "{\"userId\":\"" + admin + "\",\"newPassword\":\"clauNova3\"}"))
 			.andExpect(status().isBadRequest());
+		// Tampoc identificant-se pel correu en lloc de l'id
+		mvc.perform(postCom(admin, "/api/auth/canviar-contrasenya", "{\"userId\":\"" + admin + "@test.es\",\"newPassword\":\"clauNova3\"}"))
+			.andExpect(status().isBadRequest());
+		mvc.perform(login(admin + "@test.es", ContrasenyaDeProva.CLAR)).andExpect(status().isOk());
 	}
 
 	@Test

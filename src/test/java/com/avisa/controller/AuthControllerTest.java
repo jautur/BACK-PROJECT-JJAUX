@@ -67,6 +67,7 @@ class AuthControllerTest {
     @Test
     @DisplayName("POST /api/auth/canviar-contrasenya: la pròpia exigeix l'actual; un admin canvia la d'un altre sense ella")
     void canviarContrasenyaPermesa() throws Exception {
+        when(authService.resoldreId("u-1")).thenReturn("u-1");
         mockMvc.perform(post("/api/auth/canviar-contrasenya").principal(JwtDeProva.sessio("u-1", "CLIENT"))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"userId\":\"u-1\",\"currentPassword\":\"actual1\",\"newPassword\":\"novaClau1\"}"))
@@ -82,11 +83,24 @@ class AuthControllerTest {
     @Test
     @DisplayName("POST /api/auth/canviar-contrasenya: un admin que canvia la seua pròpia també ha d'enviar l'actual")
     void adminCanviaLaSevaPropia() throws Exception {
+        when(authService.resoldreId("u-admin")).thenReturn("u-admin");
         mockMvc.perform(post("/api/auth/canviar-contrasenya").principal(JwtDeProva.sessio("u-admin", "ADMIN"))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"userId\":\"u-admin\",\"currentPassword\":\"actual1\",\"newPassword\":\"novaClau1\"}"))
             .andExpect(status().isOk());
         verify(authService).changePassword("u-admin", "actual1", "novaClau1");
+        verify(authService, never()).changePasswordAsAdmin(any(), any());
+    }
+
+    @Test
+    @DisplayName("POST /api/auth/canviar-contrasenya: un admin identificat pel seu correu continua sent ell mateix")
+    void adminAmbElSeuCorreuComAUserId() throws Exception {
+        when(authService.resoldreId("admin@test.com")).thenReturn("u-admin");
+        mockMvc.perform(post("/api/auth/canviar-contrasenya").principal(JwtDeProva.sessio("u-admin", "ADMIN"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"userId\":\"admin@test.com\",\"newPassword\":\"novaClau1\"}"))
+            .andExpect(status().isOk());
+        verify(authService).changePassword("u-admin", null, "novaClau1");
         verify(authService, never()).changePasswordAsAdmin(any(), any());
     }
 
