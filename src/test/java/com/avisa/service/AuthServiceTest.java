@@ -25,6 +25,7 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.mock.env.MockEnvironment;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.never;
@@ -46,6 +47,7 @@ class AuthServiceTest {
     @Mock
     private EmailService emailService;
 
+    private final MagatzemCodisEnMemoria codisGuardats = new MagatzemCodisEnMemoria();
     private final MockEnvironment entorn = new MockEnvironment();
     private final AtomicReference<Instant> ara = new AtomicReference<>(Instant.parse("2026-11-06T10:00:00Z"));
     private AuthService authService;
@@ -59,7 +61,7 @@ class AuthServiceTest {
             @Override public Clock withZone(java.time.ZoneId zone) { return this; }
             @Override public Instant instant() { return ara.get(); }
         };
-        authService = new AuthService(catalog, jwtService, entorn, new LimitIntentsLogin(rellotge), emailService, () -> CODI, rellotge);
+        authService = new AuthService(catalog, jwtService, entorn, new LimitIntentsLogin(rellotge, new MagatzemIntentsEnMemoria()), emailService, codisGuardats, () -> CODI, rellotge);
         // Maria es pot trobar pel seu ID, pel nom (findUserById) o pel correu
         when(catalog.findUserById(anyString())).thenReturn(Optional.empty());
         when(catalog.findUserByEmail(anyString())).thenReturn(Optional.empty());
@@ -218,10 +220,73 @@ class AuthServiceTest {
     }
 
     @Test
-    @DisplayName("Canviar contrasenya directa")
-    void haDeCanviarContrasenyaDirecta() {
-        authService.changePassword("u-1", "passNova");
-        verify(catalog).changePassword("u-1", "passNova");
+    @DisplayName("El codi no es guarda en clar: només en queda el resum")
+    void elCodiNoEsGuardaEnClar() {
+        demanar("maria@test.com");
+
+        MagatzemCodis.Pendent pendent = codisGuardats.trobar("u-10").orElseThrow();
+        assertThat(pendent.codiHash()).isNotEqualTo(CODI).doesNotContain(CODI);
+        assertThat(pendent.codiHash()).isEqualTo(AuthService.resumDelCodi("u-10", CODI));
+    }
+
+    @Test
+    @DisplayName("Un codi pendent sobreviu a un reinici: un servei nou amb el mateix magatzem l'accepta")
+    void elCodiSobreviuAlReinici() {
+        demanar("maria@test.com");
+        Clock rellotge = Clock.fixed(ara.get(), ZoneOffset.UTC);
+        AuthService reiniciat = new AuthService(catalog, jwtService, entorn, new LimitIntentsLogin(rellotge, new MagatzemIntentsEnMemoria()), emailService, codisGuardats, () -> "999999", rellotge);
+
+        assertThat(reiniciat.restablirContrasenya(new RestablirContrasenyaRequest("maria@test.com", CODI, "novaContrasenya123")).success()).isTrue();
+    }
+
+    // ---------------- Canvi de contrasenya
+
+    @Test
+    @DisplayName("Canviar la pròpia contrasenya amb l'actual correcta")
+    void canviaAmbLaContrasenyaActual() {
+        when(catalog.authenticate("maria@test.com", "actual1")).thenReturn(Optional.of(maria));
+
+        authService.changePassword("u-10", "actual1", "passNova");
+
+        verify(catalog).changePassword("u-10", "passNova");
+    }
+
+    @Test
+    @DisplayName("Sense la contrasenya actual, o amb una errònia, no es canvia (un token robat no basta)")
+    void noCanviaSenseLaActual() {
+        when(catalog.authenticate("maria@test.com", "actual1")).thenReturn(Optional.of(maria));
+
+        assertThatThrownBy(() -> authService.changePassword("u-10", null, "passNova"))
+            .isInstanceOf(IllegalArgumentException.class).hasMessage(AuthService.MISSATGE_CONTRASENYA_ACTUAL);
+        assertThatThrownBy(() -> authService.changePassword("u-10", "", "passNova"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> authService.changePassword("u-10", "equivocada", "passNova"))
+            .isInstanceOf(IllegalArgumentException.class).hasMessage(AuthService.MISSATGE_CONTRASENYA_ACTUAL);
+
+        verify(catalog, never()).changePassword(any(), any());
+    }
+
+    @Test
+    @DisplayName("Endevinar la contrasenya actual té el mateix límit d'intents que el login")
+    void endevinarLaActualEsLimita() {
+        when(catalog.authenticate("maria@test.com", "actual1")).thenReturn(Optional.of(maria));
+        for (int i = 0; i < LimitIntentsLogin.FALLADES_MAXIMES; i++) {
+            assertThatThrownBy(() -> authService.changePassword("u-10", "equivocada", "passNova"))
+                .isInstanceOf(IllegalArgumentException.class);
+        }
+
+        assertThatThrownBy(() -> authService.changePassword("u-10", "actual1", "passNova"))
+            .isInstanceOf(MassaIntentsException.class);
+        verify(catalog, never()).changePassword(any(), any());
+    }
+
+    @Test
+    @DisplayName("Un administrador assigna la contrasenya d'un altre usuari sense l'actual")
+    void adminCanviaLaDUnAltre() {
+        authService.changePasswordAsAdmin("u-10", "passNova");
+
+        verify(catalog).changePassword("u-10", "passNova");
+        verify(catalog, never()).authenticate(any(), any());
     }
 
     @Test
