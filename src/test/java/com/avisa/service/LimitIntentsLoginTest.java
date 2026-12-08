@@ -14,11 +14,12 @@ import org.junit.jupiter.api.Test;
 class LimitIntentsLoginTest {
 
 	private final AtomicReference<Instant> ara = new AtomicReference<>(Instant.parse("2026-11-06T10:00:00Z"));
+	private final MagatzemIntentsEnMemoria magatzem = new MagatzemIntentsEnMemoria();
 	private final LimitIntentsLogin limit = new LimitIntentsLogin(new Clock() {
 		@Override public ZoneId getZone() { return ZoneOffset.UTC; }
 		@Override public Clock withZone(ZoneId zone) { return this; }
 		@Override public Instant instant() { return ara.get(); }
-	});
+	}, magatzem);
 
 	private void fallar(String compte, int vegades) {
 		for (int i = 0; i < vegades; i++) {
@@ -82,5 +83,35 @@ class LimitIntentsLoginTest {
 		fallar("cli", 4);
 
 		assertThat(limit.minutsBloquejat("cli")).isZero();
+	}
+
+	@Test
+	@DisplayName("El bloqueig sobreviu a un reinici: una instància nova amb el mateix magatzem el conserva")
+	void elBloquejaSobreviuAlReinici() {
+		fallar("maria@test.com", LimitIntentsLogin.FALLADES_MAXIMES);
+
+		LimitIntentsLogin reiniciat = new LimitIntentsLogin(Clock.fixed(ara.get(), ZoneOffset.UTC), magatzem);
+
+		assertThat(reiniciat.minutsBloquejat("maria@test.com")).isPositive();
+	}
+
+	@Test
+	@DisplayName("Els comptadors caducats s'esborren del magatzem: no creix amb identificadors inventats")
+	void elsCaducatsEsNeteges() {
+		fallar("un@test.com", 1);
+		fallar("altre@test.com", 1);
+		passar(LimitIntentsLogin.FINESTRA.plusMinutes(1));
+
+		fallar("tercer@test.com", 1);
+
+		assertThat(magatzem.estats).containsOnlyKeys("tercer@test.com");
+	}
+
+	@Test
+	@DisplayName("Un identificador llarguíssim es talla a la longitud de la clau")
+	void identificadorMassaLlarg() {
+		fallar("a".repeat(1000), 1);
+
+		assertThat(magatzem.estats.keySet()).allSatisfy(clau -> assertThat(clau).hasSizeLessThanOrEqualTo(255));
 	}
 }

@@ -1,8 +1,6 @@
 package com.avisa.service;
 
 import com.avisa.dto.DashboardResponse;
-import com.avisa.model.Tasca;
-import java.util.List;
 import org.springframework.stereotype.Service;
 
 /**
@@ -25,14 +23,6 @@ public class DashboardService {
 	 * @return Dades del tauler d'estadístiques
 	 */
 	public DashboardResponse getDashboard(String actorId, boolean admin) {
-		DashboardResponse tauler = catalog.dashboard();
-		if (admin) {
-			return tauler;
-		}
-		List<Tasca> propies = actorId == null ? List.of() : tauler.tasks().stream()
-			.filter(t -> actorId.equalsIgnoreCase(t.clientId()) || actorId.equalsIgnoreCase(t.professionalId()))
-			.toList();
-		return new DashboardResponse(tauler.openTasks(), tauler.activeOffers(), tauler.completedProjects(), propies, tauler.offers(), tauler.incidencies());
+		return catalog.dashboard(actorId, admin);
 	}
 }
-

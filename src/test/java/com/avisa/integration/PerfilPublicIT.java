@@ -126,7 +126,7 @@ class PerfilPublicIT extends MercatIntegrationTest {
 	@Test
 	@DisplayName("Ningú pot canviar la contrasenya d'un altre, llevat d'un administrador")
 	void canviarContrasenya() throws Exception {
-		String cos = "{\"userId\":\"" + client + "\",\"newPassword\":\"novaClau1\"}";
+		String cos = "{\"userId\":\"" + client + "\",\"currentPassword\":\"" + ContrasenyaDeProva.CLAR + "\",\"newPassword\":\"novaClau1\"}";
 		org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder senseSessio =
 			org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/auth/canviar-contrasenya")
 				.contentType(MediaType.APPLICATION_JSON).content(cos);

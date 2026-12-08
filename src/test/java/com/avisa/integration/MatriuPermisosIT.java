@@ -87,7 +87,7 @@ class MatriuPermisosIT extends MercatIntegrationTest {
 		publica("POST", "/api/auth/login", "{\"email\":\"{correuClient}\",\"password\":\"secreta\"}", 200),
 		publica("POST", "/api/auth/register", "{\"nom\":\"Nou\",\"email\":\"nou@test.es\",\"password\":\"123456\",\"rol\":\"client\",\"telefon\":null,\"acceptedTerms\":true,\"acceptedPrivacy\":true}", 200),
 		publica("POST", "/api/auth/logout", "{}", 200),
-		fila("POST", "/api/auth/canviar-contrasenya", "{\"userId\":\"{client}\",\"newPassword\":\"novaClau1\"}", N, 200, F, 200, F, F),
+		fila("POST", "/api/auth/canviar-contrasenya", "{\"userId\":\"{client}\",\"currentPassword\":\"secreta\",\"newPassword\":\"novaClau1\"}", N, 200, F, 200, F, F),
 		publica("POST", "/api/auth/demanar-recuperacio", "{\"email\":\"{correuClient}\"}", 200),
 		publica("POST", "/api/auth/restablir-contrasenya", "{\"email\":\"{correuClient}\",\"codi\":\"no-val\",\"novaContrasenya\":\"novaClau1\"}", 400),
 		publica("GET", "/api/auth/verificar-email", null, 400),

@@ -88,19 +88,24 @@ public class AuthController {
 	}
 
 	/**
-	 * Permet canviar la contrasenya pròpia o, a un administrador, la de qualsevol usuari.
+	 * Permet canviar la contrasenya pròpia (cal enviar l'actual) o, a un administrador, la de qualsevol altre usuari.
 	 * Endpoint: POST /api/auth/canviar-contrasenya
-	 * @param request Objecte amb userId i la nova contrasenya validada
+	 * @param request Objecte amb userId, la contrasenya actual (si és la pròpia) i la nova contrasenya validada
 	 * @return Missatge de confirmació o error si les dades són invàlides
 	 */
 	@PostMapping("/canviar-contrasenya")
-	@Operation(summary = "Canviar contrasenya", description = "Actualitza la contrasenya pròpia, o la de qualsevol usuari si qui ho demana és administrador")
+	@Operation(summary = "Canviar contrasenya", description = "Canvia la contrasenya pròpia, exigint l'actual; un administrador pot canviar la d'un altre usuari sense conèixer l'actual")
 	public ResponseEntity<String> changePassword(@Valid @RequestBody PasswordChangeRequest request, Principal principal) {
 		Sollicitant.exigirUnDelsOAdmin(principal, request.userId());
-		if (request.newPassword().trim().length() < 6) {
+		String nova = request.newPassword().trim();
+		if (nova.length() < 6) {
 			return ResponseEntity.badRequest().body("La nova contrasenya ha de tenir com a mínim 6 caràcters.");
 		}
-		authService.changePassword(request.userId(), request.newPassword().trim());
+		if (Sollicitant.id(principal).equalsIgnoreCase(request.userId())) {
+			authService.changePassword(request.userId(), request.currentPassword(), nova);
+		} else {
+			authService.changePasswordAsAdmin(request.userId(), nova);
+		}
 		return ResponseEntity.ok("Contrasenya actualitzada correctament.");
 	}
 

@@ -65,18 +65,29 @@ class AuthControllerTest {
     }
 
     @Test
-    @DisplayName("POST /api/auth/canviar-contrasenya permet la pròpia i la de qualsevol a un admin")
+    @DisplayName("POST /api/auth/canviar-contrasenya: la pròpia exigeix l'actual; un admin canvia la d'un altre sense ella")
     void canviarContrasenyaPermesa() throws Exception {
-        String cos = "{\"userId\":\"u-1\",\"newPassword\":\"novaClau1\"}";
-
         mockMvc.perform(post("/api/auth/canviar-contrasenya").principal(JwtDeProva.sessio("u-1", "CLIENT"))
-                .contentType(MediaType.APPLICATION_JSON).content(cos))
-                .andExpect(status().isOk());
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"userId\":\"u-1\",\"currentPassword\":\"actual1\",\"newPassword\":\"novaClau1\"}"))
+            .andExpect(status().isOk());
         mockMvc.perform(post("/api/auth/canviar-contrasenya").principal(JwtDeProva.sessio("u-admin", "ADMIN"))
-                .contentType(MediaType.APPLICATION_JSON).content(cos))
-                .andExpect(status().isOk());
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"userId\":\"u-1\",\"newPassword\":\"novaClau1\"}"))
+            .andExpect(status().isOk());
+        verify(authService).changePassword("u-1", "actual1", "novaClau1");
+        verify(authService).changePasswordAsAdmin("u-1", "novaClau1");
+    }
 
-        verify(authService, times(2)).changePassword("u-1", "novaClau1");
+    @Test
+    @DisplayName("POST /api/auth/canviar-contrasenya: un admin que canvia la seua pròpia també ha d'enviar l'actual")
+    void adminCanviaLaSevaPropia() throws Exception {
+        mockMvc.perform(post("/api/auth/canviar-contrasenya").principal(JwtDeProva.sessio("u-admin", "ADMIN"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"userId\":\"u-admin\",\"currentPassword\":\"actual1\",\"newPassword\":\"novaClau1\"}"))
+            .andExpect(status().isOk());
+        verify(authService).changePassword("u-admin", "actual1", "novaClau1");
+        verify(authService, never()).changePasswordAsAdmin(any(), any());
     }
 
     @Test
@@ -84,9 +95,9 @@ class AuthControllerTest {
     void canviarContrasenyaAliena() throws Exception {
         mockMvc.perform(post("/api/auth/canviar-contrasenya").principal(JwtDeProva.sessio("u-2", "CLIENT"))
                 .contentType(MediaType.APPLICATION_JSON).content("{\"userId\":\"u-1\",\"newPassword\":\"novaClau1\"}"))
-                .andExpect(status().isForbidden());
-
-        verify(authService, never()).changePassword(any(), any());
+            .andExpect(status().isForbidden());
+        verify(authService, never()).changePassword(any(), any(), any());
+        verify(authService, never()).changePasswordAsAdmin(any(), any());
     }
 
     @Test
