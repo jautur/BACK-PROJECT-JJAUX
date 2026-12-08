@@ -8,8 +8,11 @@ usuaris (rol: CLIENT | PROFESSIONAL | ADMIN)
  │     ├─< pressupostos (professional_id; solo INCIDENCIA)
  │     └─< tasques (client_id, professional_id; pressupost_id opcional y único)
  │             └─< sollicituds_cancellacio (sollicitant_id, responsable_id, admin_id)
- └─< avisos (destinatari_id, emissor_id)
+ ├─< avisos (destinatari_id, emissor_id)
+ ├─< tokens_verificacio_email (V4; enlace de verificación del correo)
+ └─1 codis_recuperacio (V5; un código de recuperación pendiente por usuario, solo su hash SHA-256)
 blacklist_telefons (independiente; se consulta en registro y perfil)
+intents_login (V5; independiente; fallos de login por identificador escrito, exista o no la cuenta)
 ```
 
 ## Estados
