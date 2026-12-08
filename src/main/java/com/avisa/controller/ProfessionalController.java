@@ -30,8 +30,7 @@ public class ProfessionalController {
 	@GetMapping
 	@Operation(summary = "Llistar professionals", description = "Retorna el perfil públic de tots els professionals")
 	public List<Usuari> list() {
-		return usuariService.list().stream()
-			.filter(ProfessionalController::esProfessional)
+		return usuariService.listByRol("PROFESSIONAL").stream()
 			.map(Usuari::perfilPublic)
 			.toList();
 	}

@@ -79,9 +79,7 @@ public class UsuariController {
 	@Operation(summary = "Llistar per rol", description = "Filtra usuaris segons siguin clients, professionals o administradors")
 	public List<Usuari> listByRol(@PathVariable String rol, Principal principal) {
 		Sollicitant.exigirAdmin(principal);
-		return usuariService.list().stream()
-			.filter(u -> u.rol().equalsIgnoreCase(rol))
-			.toList();
+		return usuariService.listByRol(rol);
 	}
 
 	/**

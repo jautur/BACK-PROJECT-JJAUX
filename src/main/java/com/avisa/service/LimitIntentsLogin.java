@@ -4,8 +4,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Locale;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.Optional;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -15,7 +14,7 @@ import org.springframework.stereotype.Component;
  * Es compta per l'identificador que s'escriu (correu o usuari), existisca o no el compte, perquè la resposta
  * no delate quins comptes hi ha. No es compta per IP: darrere el proxy del front totes les peticions arriben
  * des de la mateixa adreça i un límit per IP bloquejaria tothom alhora.
- * L'estat és en memòria: es perd en reiniciar el backend i no es comparteix entre instàncies.
+ * L'estat es guarda a la base de dades (taula intents_login): sobreviu als reinicis del backend.
  */
 @Component
 public class LimitIntentsLogin {
@@ -23,54 +22,51 @@ public class LimitIntentsLogin {
 	static final int FALLADES_MAXIMES = 5;
 	static final Duration FINESTRA = Duration.ofMinutes(15);
 	static final Duration BLOQUEIG = Duration.ofMinutes(15);
+	/** Longitud màxima de la clau guardada: un identificador més llarg es talla, no es rebutja. */
+	private static final int LLARGADA_MAXIMA_CLAU = 255;
 
 	private final Clock rellotge;
-	private final Map<String, Estat> estats = new ConcurrentHashMap<>();
-
-	private static final class Estat {
-		private int fallades;
-		private Instant primeraFallada;
-		private Instant bloquejatFins;
-	}
+	private final MagatzemIntents magatzem;
 
 	@Autowired
-	public LimitIntentsLogin() {
-		this(Clock.systemUTC());
+	public LimitIntentsLogin(MagatzemIntents magatzem) {
+		this(Clock.systemUTC(), magatzem);
 	}
 
-	LimitIntentsLogin(Clock rellotge) {
+	LimitIntentsLogin(Clock rellotge, MagatzemIntents magatzem) {
 		this.rellotge = rellotge;
+		this.magatzem = magatzem;
 	}
 
 	private static String clau(String identificador) {
-		return identificador == null ? "" : identificador.trim().toLowerCase(Locale.ROOT);
+		String clau = identificador == null ? "" : identificador.trim().toLowerCase(Locale.ROOT);
+		return clau.length() > LLARGADA_MAXIMA_CLAU ? clau.substring(0, LLARGADA_MAXIMA_CLAU) : clau;
 	}
 
 	/** Minuts que falten perquè es desbloquege el compte, o 0 si no està bloquejat. */
 	public synchronized long minutsBloquejat(String identificador) {
-		Estat estat = estats.get(clau(identificador));
 		Instant ara = rellotge.instant();
-		if (estat == null || estat.bloquejatFins == null || !ara.isBefore(estat.bloquejatFins)) {
-			return 0;
-		}
-		return Math.max(1, (Duration.between(ara, estat.bloquejatFins).toSeconds() + 59) / 60);
+		return magatzem.trobar(clau(identificador))
+			.filter(estat -> estat.bloquejatFins() != null && ara.isBefore(estat.bloquejatFins()))
+			.map(estat -> Math.max(1, (Duration.between(ara, estat.bloquejatFins()).toSeconds() + 59) / 60))
+			.orElse(0L);
 	}
 
 	public synchronized void fallada(String identificador) {
 		Instant ara = rellotge.instant();
-		Estat estat = estats.computeIfAbsent(clau(identificador), k -> new Estat());
-		if (estat.primeraFallada == null || ara.isAfter(estat.primeraFallada.plus(FINESTRA))
-				|| (estat.bloquejatFins != null && !ara.isBefore(estat.bloquejatFins))) {
-			estat.fallades = 0;
-			estat.primeraFallada = ara;
-			estat.bloquejatFins = null;
-		}
-		if (++estat.fallades >= FALLADES_MAXIMES) {
-			estat.bloquejatFins = ara.plus(BLOQUEIG);
-		}
+		String clau = clau(identificador);
+		// Només les files que ja no afecten ningú: així la taula no creix amb identificadors inventats
+		magatzem.netejarCaducats(ara.minus(FINESTRA), ara);
+		Optional<MagatzemIntents.Estat> actual = magatzem.trobar(clau)
+			.filter(estat -> !ara.isAfter(estat.primeraFallada().plus(FINESTRA))
+				&& (estat.bloquejatFins() == null || ara.isBefore(estat.bloquejatFins())));
+		int fallades = actual.map(MagatzemIntents.Estat::fallades).orElse(0) + 1;
+		Instant primera = actual.map(MagatzemIntents.Estat::primeraFallada).orElse(ara);
+		Instant bloquejatFins = fallades >= FALLADES_MAXIMES ? ara.plus(BLOQUEIG) : null;
+		magatzem.desar(clau, new MagatzemIntents.Estat(fallades, primera, bloquejatFins));
 	}
 
 	public synchronized void exit(String identificador) {
-		estats.remove(clau(identificador));
+		magatzem.esborrar(clau(identificador));
 	}
 }

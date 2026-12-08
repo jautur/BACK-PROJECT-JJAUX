@@ -13,6 +13,9 @@ public record PasswordChangeRequest(
     @NotBlank(message = "L'identificador d'usuari és obligatori")
     String userId,
 
+    @Schema(description = "Contrasenya actual. Obligatòria quan l'usuari canvia la seua pròpia; un administrador que canvia la d'un altre no l'ha d'enviar", example = "contrasenyaActual1")
+    String currentPassword,
+
     @Schema(description = "Nova contrasenya (mínim 6 caràcters)", example = "novaContrasenya123")
     @NotBlank(message = "La nova contrasenya és obligatòria")
     @Size(min = 6, message = "La nova contrasenya ha de tenir com a mínim 6 caràcters")

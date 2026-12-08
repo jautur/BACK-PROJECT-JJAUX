@@ -25,7 +25,7 @@ class DashboardServiceTest {
     @DisplayName("Obtenir dashboard consolidat")
     void haDObtenirDashboard() {
         DashboardResponse mockDashboard = new DashboardResponse(5, 10, 20, List.of(), List.of(), List.of());
-        when(catalog.dashboard()).thenReturn(mockDashboard);
+        when(catalog.dashboard(null, false)).thenReturn(mockDashboard);
 
         DashboardResponse resp = dashboardService.getDashboard(null, false);
         assertThat(resp).isNotNull();
@@ -35,17 +35,14 @@ class DashboardServiceTest {
     }
 
     @Test
-    @DisplayName("Les tasques del dashboard són només les de qui pregunta, i totes per a un administrador")
-    void lesTasquesSonPrivades() {
-        com.avisa.model.Tasca meua = new com.avisa.model.Tasca("T-1", "A", "D", "C", "u-1", "Client", "u-2", "Pro", null, null, null, "1€", java.time.LocalDateTime.now(), null, null, null, null);
-        com.avisa.model.Tasca aliena = new com.avisa.model.Tasca("T-2", "B", "D", "C", "u-3", "Altre", "u-4", "Altre pro", null, null, null, "1€", java.time.LocalDateTime.now(), null, null, null, null);
-        when(catalog.dashboard()).thenReturn(new DashboardResponse(1, 2, 3, List.of(meua, aliena), List.of(), List.of()));
+    @DisplayName("El servei passa a la base qui pregunta i si és administrador: el filtre de tasques es fa amb WHERE")
+    void elFiltreEsFaAlCatalog() {
+        DashboardResponse admin = new DashboardResponse(1, 2, 3, List.of(), List.of(), List.of());
+        DashboardResponse client = new DashboardResponse(1, 2, 3, List.of(), List.of(), List.of());
+        when(catalog.dashboard("u-9", true)).thenReturn(admin);
+        when(catalog.dashboard("u-1", false)).thenReturn(client);
 
-        assertThat(dashboardService.getDashboard(null, false).tasks()).isEmpty();
-        assertThat(dashboardService.getDashboard("u-1", false).tasks()).containsExactly(meua);
-        assertThat(dashboardService.getDashboard("u-2", false).tasks()).containsExactly(meua);
-        assertThat(dashboardService.getDashboard("u-9", true).tasks()).containsExactly(meua, aliena);
-        assertThat(dashboardService.getDashboard("u-1", false).completedProjects()).isEqualTo(3);
+        assertThat(dashboardService.getDashboard("u-9", true)).isSameAs(admin);
+        assertThat(dashboardService.getDashboard("u-1", false)).isSameAs(client);
     }
 }
-

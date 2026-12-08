@@ -47,4 +47,16 @@ class LimitLoginIT extends MercatIntegrationTest {
 
 		mvc.perform(login(email, "dolenta")).andExpect(status().isTooManyRequests());
 	}
+
+	@Test
+	@DisplayName("El bloqueig es guarda a la base (taula intents_login): un reinici del backend no l'esborra")
+	void elBloquejaEsPersisteix() throws Exception {
+		String email = "persistent-" + UUID.randomUUID() + "@test.es";
+		for (int i = 0; i < 5; i++) {
+			mvc.perform(login(email, "dolenta")).andExpect(status().isUnauthorized());
+		}
+
+		Integer fallades = jdbc.queryForObject("SELECT fallades FROM intents_login WHERE clau = ? AND bloquejat_fins > now()", Integer.class, email);
+		org.assertj.core.api.Assertions.assertThat(fallades).isEqualTo(5);
+	}
 }

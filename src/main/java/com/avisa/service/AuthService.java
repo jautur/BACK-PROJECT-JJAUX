@@ -7,14 +7,16 @@ import com.avisa.dto.RecuperacioResponse;
 import com.avisa.dto.RegisterRequest;
 import com.avisa.dto.RestablirContrasenyaRequest;
 import com.avisa.model.Usuari;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Map;
+import java.util.HexFormat;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -32,7 +34,8 @@ import org.springframework.stereotype.Service;
  * - La resposta mai porta el codi ni el correu, i diu el mateix existisca o no el compte.
  * - El codi només s'escriu al log, i només amb el perfil dev (no hi ha enviament de correu).
  * - Caduca als 15 minuts i queda invalidat després de 5 intents fallits.
- * - Es guarda per usuari: un cop usat s'esborra, s'haja identificat l'usuari per correu, nom o ID.
+ * - Es guarda per usuari a la base de dades (només el resum SHA-256, mai el codi): sobreviu als reinicis i, un cop usat, s'esborra,
+ *   s'haja identificat l'usuari per correu, nom o ID.
  */
 @Service
 public class AuthService {
@@ -43,6 +46,7 @@ public class AuthService {
 	static final int INTENTS_MAXIMS = 5;
 
 	static final String MISSATGE_SOL_LICITUD = "Si el compte existeix, s'ha generat un codi de recuperació vàlid durant 15 minuts.";
+	static final String MISSATGE_CONTRASENYA_ACTUAL = "La contrasenya actual no és correcta.";
 	static final String MISSATGE_CODI_NO_VALID = "El codi no és correcte o ja no és vàlid. Sol·licita'n un de nou.";
 
 	private final InMemoryCatalog catalog;
@@ -53,27 +57,15 @@ public class AuthService {
 	private final LimitIntentsLogin limitLogin;
 	private final EmailService emailService;
 
-	/** Codis pendents, per identificador d'usuari. */
-	private final Map<String, CodiRecuperacio> codis = new ConcurrentHashMap<>();
-
-	private static final class CodiRecuperacio {
-		private final String codi;
-		private final Instant caducitat;
-		private int intentsFallits;
-
-		CodiRecuperacio(String codi, Instant caducitat) {
-			this.codi = codi;
-			this.caducitat = caducitat;
-		}
-	}
+	private final MagatzemCodis codis;
 
 	@Autowired
-	public AuthService(InMemoryCatalog catalog, JwtService jwtService, Environment environment, LimitIntentsLogin limitLogin, EmailService emailService) {
-		this(catalog, jwtService, environment, limitLogin, emailService, AuthService::codiAleatori, Clock.systemUTC());
+	public AuthService(InMemoryCatalog catalog, JwtService jwtService, Environment environment, LimitIntentsLogin limitLogin, EmailService emailService, MagatzemCodis codis) {
+		this(catalog, jwtService, environment, limitLogin, emailService, codis, AuthService::codiAleatori, Clock.systemUTC());
 	}
 
 	/** Per als tests: permet fixar el codi i el rellotge. */
-	AuthService(InMemoryCatalog catalog, JwtService jwtService, Environment environment, LimitIntentsLogin limitLogin, EmailService emailService, Supplier<String> generadorDeCodis, Clock rellotge) {
+	AuthService(InMemoryCatalog catalog, JwtService jwtService, Environment environment, LimitIntentsLogin limitLogin, EmailService emailService, MagatzemCodis codis, Supplier<String> generadorDeCodis, Clock rellotge) {
 		this.catalog = catalog;
 		this.jwtService = jwtService;
 		this.environment = environment;
@@ -81,9 +73,20 @@ public class AuthService {
 		this.rellotge = rellotge;
 		this.limitLogin = limitLogin;
 		this.emailService = emailService;
+		this.codis = codis;
 	}
 
 	private static final SecureRandom ALEATORI = new SecureRandom();
+
+	/** Resum SHA-256 del codi, lligat a l'usuari: a la base només hi ha el resum. */
+	static String resumDelCodi(String usuariId, String codi) {
+		try {
+			byte[] resum = MessageDigest.getInstance("SHA-256").digest((usuariId + ":" + codi).getBytes(StandardCharsets.UTF_8));
+			return HexFormat.of().formatHex(resum);
+		} catch (NoSuchAlgorithmException e) {
+			throw new IllegalStateException("SHA-256 no disponible", e);
+		}
+	}
 
 	private static String codiAleatori() {
 		return String.format("%06d", ALEATORI.nextInt(1_000_000));
@@ -186,19 +189,52 @@ public class AuthService {
 	}
 
 	/**
-	 * Canvia la contrasenya d'un usuari identificat.
-	 * @param userId Identificador de l'usuari
-	 * @param newPassword Nova contrasenya en text pla (el catàleg en guarda el hash)
+	 * Retorna l'id real de l'usuari indicat per id, nom o correu.
+	 * @throws IllegalArgumentException si no existeix
 	 */
-	public void changePassword(String userId, String newPassword) {
-		catalog.changePassword(userId, newPassword);
-		catalog.findUserById(userId).ifPresent(u -> {
-			try {
-				emailService.enviarEmailConfirmacioCanviContrasenya(u.nom(), u.email());
-			} catch (Exception e) {
-				log.warn("No s'ha pogut enviar el correu de confirmació de canvi de contrasenya a {}: {}", u.email(), e.getMessage());
-			}
-		});
+	public String resoldreId(String userId) {
+		return catalog.findUserById(userId).orElseThrow(() -> new IllegalArgumentException("Usuari no trobat")).id();
+	}
+
+	/**
+	 * Canvia la contrasenya pròpia, comprovant abans l'actual. Un token robat no basta per a canviar-la.
+	 * Les contrasenyes actuals errònies compten per al mateix límit d'intents que el login.
+	 * @param userId Identificador de l'usuari
+	 * @param currentPassword Contrasenya actual en text pla
+	 * @param newPassword Nova contrasenya en text pla (el catàleg en guarda el hash)
+	 * @throws IllegalArgumentException si falta o no és correcta la contrasenya actual
+	 * @throws MassaIntentsException si el compte està bloquejat per massa intents fallits
+	 */
+	public void changePassword(String userId, String currentPassword, String newPassword) {
+		Usuari usuari = catalog.findUserById(userId).orElseThrow(() -> new IllegalArgumentException("Usuari no trobat"));
+		long minuts = limitLogin.minutsBloquejat(usuari.email());
+		if (minuts > 0) {
+			throw new MassaIntentsException(minuts);
+		}
+		if (currentPassword == null || currentPassword.isEmpty() || catalog.authenticate(usuari.email(), currentPassword).isEmpty()) {
+			limitLogin.fallada(usuari.email());
+			throw new IllegalArgumentException(MISSATGE_CONTRASENYA_ACTUAL);
+		}
+		limitLogin.exit(usuari.email());
+		aplicarNovaContrasenya(usuari, newPassword);
+	}
+
+	/**
+	 * Assigna una nova contrasenya a un altre usuari sense conèixer l'actual. Només per a administradors:
+	 * el controlador ja ho ha comprovat.
+	 */
+	public void changePasswordAsAdmin(String userId, String newPassword) {
+		Usuari usuari = catalog.findUserById(userId).orElseThrow(() -> new IllegalArgumentException("Usuari no trobat"));
+		aplicarNovaContrasenya(usuari, newPassword);
+	}
+
+	private void aplicarNovaContrasenya(Usuari usuari, String newPassword) {
+		catalog.changePassword(usuari.id(), newPassword);
+		try {
+			emailService.enviarEmailConfirmacioCanviContrasenya(usuari.nom(), usuari.email());
+		} catch (Exception e) {
+			log.warn("No s'ha pogut enviar el correu de confirmació de canvi de contrasenya a {}: {}", usuari.email(), e.getMessage());
+		}
 	}
 
 	/** L'usuari que correspon a un correu, un nom o un ID. */
@@ -224,7 +260,8 @@ public class AuthService {
 		}
 		usuariPer(identificador).ifPresent(usuari -> {
 			String codi = generadorDeCodis.get();
-			codis.put(usuari.id(), new CodiRecuperacio(codi, rellotge.instant().plus(VALIDESA_CODI)));
+			codis.netejarCaducats(rellotge.instant());
+			codis.desar(usuari.id(), new MagatzemCodis.Pendent(resumDelCodi(usuari.id(), codi), rellotge.instant().plus(VALIDESA_CODI), 0));
 			// Enviament de correu de restabliment de contrasenya
 			try {
 				emailService.enviarEmailRestablimentContrasenya(usuari.nom(), usuari.email(), codi);
@@ -262,21 +299,25 @@ public class AuthService {
 		String usuariId = usuari.get().id();
 
 		boolean valid;
-		synchronized (codis) {
-			CodiRecuperacio pendent = codis.get(usuariId);
-			if (pendent == null) {
+		synchronized (this) {
+			Optional<MagatzemCodis.Pendent> pendent = codis.trobar(usuariId);
+			if (pendent.isEmpty()) {
 				return new RecuperacioResponse(false, MISSATGE_CODI_NO_VALID);
 			}
-			if (rellotge.instant().isAfter(pendent.caducitat)) {
-				codis.remove(usuariId);
+			if (rellotge.instant().isAfter(pendent.get().caducitat())) {
+				codis.esborrar(usuariId);
 				return new RecuperacioResponse(false, MISSATGE_CODI_NO_VALID);
 			}
-			valid = pendent.codi.equals(codiRebut);
+			valid = MessageDigest.isEqual(
+				pendent.get().codiHash().getBytes(StandardCharsets.UTF_8),
+				resumDelCodi(usuariId, codiRebut).getBytes(StandardCharsets.UTF_8));
 			if (valid) {
 				// Un sol ús: s'esborra abans de canviar la contrasenya
-				codis.remove(usuariId);
-			} else if (++pendent.intentsFallits >= INTENTS_MAXIMS) {
-				codis.remove(usuariId);
+				codis.esborrar(usuariId);
+			} else if (pendent.get().intentsFallits() + 1 >= INTENTS_MAXIMS) {
+				codis.esborrar(usuariId);
+			} else {
+				codis.desar(usuariId, new MagatzemCodis.Pendent(pendent.get().codiHash(), pendent.get().caducitat(), pendent.get().intentsFallits() + 1));
 			}
 		}
 		if (!valid) {

@@ -84,6 +84,15 @@ public class TascaService {
 	}
 
 	/**
+	 * Llistar el treball acordat en què participa un usuari, com a client o com a professional.
+	 * @param actorId Identificador de l'usuari
+	 * @return Llista de tasques d'aquell usuari
+	 */
+	public List<Tasca> listByParticipant(String actorId) {
+		return catalog.findTasksByParticipant(actorId);
+	}
+
+	/**
 	 * Llistar tasques i incidències que estan obertes a rebre ofertes/pressupostos.
 	 * @return Llista de tasques i incidències amb estat 'Oberta'
 	 */
@@ -125,9 +134,7 @@ public class TascaService {
 	 * @return Llista de tasques filtrades
 	 */
 	public List<Tasca> listByCategory(String categoria) {
-		return catalog.tasks().stream()
-			.filter(t -> t.categoria() != null && t.categoria().equalsIgnoreCase(categoria))
-			.toList();
+		return catalog.findTasksByCategoria(categoria);
 	}
 
 	/**

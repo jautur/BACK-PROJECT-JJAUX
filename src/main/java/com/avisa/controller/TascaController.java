@@ -45,9 +45,7 @@ public class TascaController {
 			return tascaService.list();
 		}
 		// Les tasques són privades: cadascú veu les seues, com a client o com a professional
-		return tascaService.list().stream()
-			.filter(t -> actor.equalsIgnoreCase(t.clientId()) || actor.equalsIgnoreCase(t.professionalId()))
-			.toList();
+		return tascaService.listByParticipant(actor);
 	}
 
 	/**

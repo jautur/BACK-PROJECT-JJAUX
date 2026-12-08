@@ -3,6 +3,7 @@ package com.avisa.integration;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.sql.SQLException;
@@ -76,13 +77,62 @@ class ContrasenyesIT extends MercatIntegrationTest {
 	@Test
 	@DisplayName("Canviar la contrasenya en guarda el hash, i l'anterior deixa de valer")
 	void canviDeContrasenya() throws Exception {
-		mvc.perform(postCom(client, "/api/auth/canviar-contrasenya", "{\"userId\":\"" + client + "\",\"newPassword\":\"clauNova2\"}"))
+		mvc.perform(postCom(client, "/api/auth/canviar-contrasenya",
+				"{\"userId\":\"" + client + "\",\"currentPassword\":\"" + ContrasenyaDeProva.CLAR + "\",\"newPassword\":\"clauNova2\"}"))
 			.andExpect(status().isOk());
 
 		String email = client + "@test.es";
 		assertThat(contrasenyaDe(email)).startsWith("$2").doesNotContain("clauNova2");
 		mvc.perform(login(email, "clauNova2")).andExpect(status().isOk());
 		mvc.perform(login(email, ContrasenyaDeProva.CLAR)).andExpect(status().isUnauthorized());
+	}
+
+	@Test
+	@DisplayName("Canviar la pròpia contrasenya exigeix l'actual: sense ella o amb una errònia dona 400 i no canvia res")
+	void canviExigeLaContrasenyaActual() throws Exception {
+		String senseActual = "{\"userId\":\"" + client + "\",\"newPassword\":\"clauNova2\"}";
+		String actualDolenta = "{\"userId\":\"" + client + "\",\"currentPassword\":\"equivocada\",\"newPassword\":\"clauNova2\"}";
+
+		mvc.perform(postCom(client, "/api/auth/canviar-contrasenya", senseActual)).andExpect(status().isBadRequest());
+		mvc.perform(postCom(client, "/api/auth/canviar-contrasenya", actualDolenta)).andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.error").value("La contrasenya actual no és correcta."))
+			.andExpect(jsonPath("$.missatges").doesNotExist());
+
+		String email = client + "@test.es";
+		mvc.perform(login(email, ContrasenyaDeProva.CLAR)).andExpect(status().isOk());
+		mvc.perform(login(email, "clauNova2")).andExpect(status().isUnauthorized());
+	}
+
+	@Test
+	@DisplayName("Un administrador canvia la contrasenya d'un altre sense l'actual, però la seua pròpia sí que la demana")
+	void adminSenseActualNomesAmbAltres() throws Exception {
+		mvc.perform(postCom(admin, "/api/auth/canviar-contrasenya", "{\"userId\":\"" + client + "\",\"newPassword\":\"clauNova3\"}"))
+			.andExpect(status().isOk());
+		mvc.perform(login(client + "@test.es", "clauNova3")).andExpect(status().isOk());
+
+		mvc.perform(postCom(admin, "/api/auth/canviar-contrasenya", "{\"userId\":\"" + admin + "\",\"newPassword\":\"clauNova3\"}"))
+			.andExpect(status().isBadRequest());
+		// Tampoc identificant-se pel correu en lloc de l'id
+		mvc.perform(postCom(admin, "/api/auth/canviar-contrasenya", "{\"userId\":\"" + admin + "@test.es\",\"newPassword\":\"clauNova3\"}"))
+			.andExpect(status().isBadRequest());
+		mvc.perform(login(admin + "@test.es", ContrasenyaDeProva.CLAR)).andExpect(status().isOk());
+	}
+
+	@Test
+	@DisplayName("El codi de recuperació es guarda a la base només com a resum, i un intent fallit el comptabilitza")
+	void codiDeRecuperacioPersistent() throws Exception {
+		String email = client + "@test.es";
+		mvc.perform(post("/api/auth/demanar-recuperacio").contentType(MediaType.APPLICATION_JSON).content("{\"email\":\"" + email + "\"}"))
+			.andExpect(status().isOk());
+
+		assertThat(jdbc.queryForObject("SELECT codi_hash FROM codis_recuperacio WHERE usuari_id = ?::uuid", String.class, client.toString()))
+			.hasSize(64).matches("[0-9a-f]{64}");
+
+		mvc.perform(post("/api/auth/restablir-contrasenya").contentType(MediaType.APPLICATION_JSON)
+				.content("{\"email\":\"" + email + "\",\"codi\":\"000000\",\"novaContrasenya\":\"clauNova4\"}"))
+			.andExpect(status().isBadRequest());
+		assertThat(jdbc.queryForObject("SELECT intents_fallits FROM codis_recuperacio WHERE usuari_id = ?::uuid", Integer.class, client.toString()))
+			.isEqualTo(1);
 	}
 
 	@Test

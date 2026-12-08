@@ -43,7 +43,7 @@ abstract class MercatIntegrationTest extends PostgresIntegrationTest {
 
 	@BeforeEach
 	void baseDelMercat() {
-		jdbc.execute("TRUNCATE usuaris, blacklist_telefons CASCADE");
+		jdbc.execute("TRUNCATE usuaris, blacklist_telefons, intents_login CASCADE");
 		client = usuari("CLIENT");
 		professional = usuari("PROFESSIONAL");
 		admin = usuari("ADMIN");

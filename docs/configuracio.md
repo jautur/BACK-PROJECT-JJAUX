@@ -86,15 +86,40 @@ el login respon 429 amb `Retry-After`, encara que la contrasenya siga bona. Els 
 perquè la resposta no delate quins existeixen. No es limita per IP: darrere del proxy `serve.js` totes les peticions
 arriben des de `127.0.0.1`, i es bloquejaria tothom alhora.
 
+El comptador es guarda a la base de dades (taula `intents_login`, migració `V5`): un reinici del backend no desbloqueja
+cap compte. Les files que ja no afecten ningú (finestra passada i sense bloqueig vigent) s'esborren en cada fallada, i la
+clau es talla a 255 caràcters, de manera que la taula no creix amb identificadors inventats.
+
 **Limitacions conegudes, per revisar quan despleguem:**
 
-- **El comptador és en memòria.** Es perd en reiniciar el backend: un reinici desbloqueja tots els comptes.
-- **Només val per a una instància.** Amb dues o més instàncies darrere d'un balancejador, cadascuna porta el seu
-  comptador i els intents es multipliquen pel nombre d'instàncies. Caldria un magatzem compartit (la base o Redis).
+- **Només val per a una instància.** Les dades són compartides, però la lectura i l'escriptura del comptador no són
+  atòmiques entre processos: amb dues o més instàncies els intents concurrents es podrien comptar de menys.
+  Caldria un `INSERT … ON CONFLICT` que incremente en una sola sentència.
 - **Un tercer pot bloquejar un compte aliè.** Qui conega l'identificador d'algú pot fallar 5 vegades a propòsit i
   deixar-lo 15 minuts sense poder entrar, i repetir-ho. Per mitigar-ho caldria limitar també per IP real (cal que el
   proxy passe `X-Forwarded-For` i que el backend només se'n fie si ve del proxy), o demanar un CAPTCHA després de
   diverses fallades en lloc de bloquejar del tot.
+
+## Canvi i recuperació de contrasenya
+
+- **Canviar la pròpia** (`POST /api/auth/canviar-contrasenya`) exigeix la contrasenya actual (`currentPassword`): amb un
+  token robat no n'hi ha prou. Una actual errònia dona 400 i compta per al mateix límit d'intents que el login (429
+  quan es passa). Un administrador pot assignar la contrasenya d'**un altre** usuari sense l'actual (és el cas de
+  «restablir» des del panell); la seua pròpia sí que l'ha de demanar.
+- **Recuperació per codi** (`/api/auth/demanar-recuperacio` i `/restablir-contrasenya`): el codi de 6 dígits es guarda a
+  la taula `codis_recuperacio` (un per usuari) només com a resum SHA-256, caduca als 15 minuts i queda invalidat després de
+  5 intents fallits. Com que és a la base, un reinici no l'esborra.
+
+## Verificació del correu i login
+
+El login del backend **no exigeix el correu verificat**: amb les credencials correctes retorna el token també si
+`emailVerificat` és `false`. És una decisió presa expressament:
+
+- Els comptes anteriors a la migració `V4` es van marcar com a verificats; els nous reben un enllaç per correu.
+- El front, quan el login retorna `emailVerificat: false`, mostra l'avís de «compte sense verificar» amb el reenviament de
+  l'enllaç, en lloc d'entrar a l'aplicació.
+- Exigir-ho al backend deixaria sense poder entrar qui no reba el correu (SMTP sense configurar, correu a brossa) i els
+  comptes creats per scripts o seeders. Si es vol convertir en regla dura, el punt és `AuthService.login`.
 
 ## Imatges (fotos de perfil i logotips)
 
