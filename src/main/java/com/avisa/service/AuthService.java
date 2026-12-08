@@ -189,6 +189,14 @@ public class AuthService {
 	}
 
 	/**
+	 * Retorna l'id real de l'usuari indicat per id, nom o correu.
+	 * @throws IllegalArgumentException si no existeix
+	 */
+	public String resoldreId(String userId) {
+		return catalog.findUserById(userId).orElseThrow(() -> new IllegalArgumentException("Usuari no trobat")).id();
+	}
+
+	/**
 	 * Canvia la contrasenya pròpia, comprovant abans l'actual. Un token robat no basta per a canviar-la.
 	 * Les contrasenyes actuals errònies compten per al mateix límit d'intents que el login.
 	 * @param userId Identificador de l'usuari
