@@ -89,6 +89,19 @@ public class InMemoryCatalog {
 	}
 
 	/**
+	 * Usuaris d'un rol, filtrats a la base de dades (no es carrega tota la taula per a filtrar en Java).
+	 * @param rol Rol a cercar, sense distingir majúscules
+	 * @return Llista d'usuaris d'aquell rol
+	 */
+	public List<Usuari> usersByRol(String rol) {
+		return jdbcTemplate.query(
+			"SELECT id::text AS id, nom, email, rol, telefon, bio, COALESCE(percentil, 3) AS percentil, COALESCE(verificat, FALSE) AS verificat, COALESCE(sollicitud_verificacio, FALSE) AS sollicitud_verificacio, foto_url, logo_url, COALESCE(email_verificat, FALSE) AS email_verificat FROM usuaris WHERE LOWER(rol) = LOWER(?) ORDER BY created_at",
+			(rs, rowNum) -> mapUsuari(rs),
+			rol
+		);
+	}
+
+	/**
 	 * Cerca un usuari concret pel seu identificador únic (ID).
 	 * @param id Identificador de l'usuari
 	 * @return Optional amb l'usuari trobat
@@ -652,6 +665,32 @@ public class InMemoryCatalog {
 		);
 	}
 
+	/**
+	 * Llista el treball acordat en què un usuari participa, com a client o com a professional.
+	 * @param actorId Identificador de l'usuari
+	 * @return Llista de tasques d'aquell usuari
+	 */
+	public List<Tasca> findTasksByParticipant(String actorId) {
+		return jdbcTemplate.query(
+			SELECT_TASCA + "WHERE " + TASCA_ACORDADA + "AND (t.client_id::text = LOWER(?) OR t.professional_id::text = LOWER(?)) ORDER BY t.created_at DESC",
+			tascaRowMapper,
+			actorId, actorId
+		);
+	}
+
+	/**
+	 * Llista el treball acordat d'una categoria, sense distingir majúscules.
+	 * @param categoria Nom de la categoria
+	 * @return Llista de tasques d'aquella categoria
+	 */
+	public List<Tasca> findTasksByCategoria(String categoria) {
+		return jdbcTemplate.query(
+			SELECT_TASCA + "WHERE " + TASCA_ACORDADA + "AND LOWER(p.categoria) = LOWER(?) ORDER BY t.created_at DESC",
+			tascaRowMapper,
+			categoria
+		);
+	}
+
 	private Tasca tascaExistent(String id) {
 		return findTaskById(id).orElseThrow(() -> new IllegalArgumentException("La tasca no existeix."));
 	}
@@ -778,6 +817,19 @@ public class InMemoryCatalog {
 	 */
 	public List<Oferta> offers() {
 		return jdbcTemplate.query(SELECT_PUBLICACIO + "WHERE p.tipus = 'OFERTA' AND p.estat = 'ACTIVA' ORDER BY p.created_at DESC", ofertaRowMapper);
+	}
+
+	/**
+	 * Ofertes actives d'un professional, pel seu nom o ID.
+	 * @param professional Nom o identificador del professional
+	 * @return Llista d'ofertes d'aquell professional
+	 */
+	public List<Oferta> offersByProfessional(String professional) {
+		return jdbcTemplate.query(
+			SELECT_PUBLICACIO + "WHERE p.tipus = 'OFERTA' AND p.estat = 'ACTIVA' AND (p.autor_id::text = LOWER(?) OR LOWER(u.nom) = LOWER(?)) ORDER BY p.created_at DESC",
+			ofertaRowMapper,
+			professional, professional
+		);
 	}
 
 	/**
@@ -991,17 +1043,19 @@ public class InMemoryCatalog {
 
 	/**
 	 * Genera les mètriques i el resum de dades per al Dashboard principal.
+	 * Les tasques són privades: un administrador les rep totes i la resta només les seues, ja filtrades a la base.
+	 * @param actorId Usuari que pregunta, o null si no hi ha sessió
+	 * @param admin Si qui pregunta és administrador
 	 * @return Resum de tasques obertes, ofertes actives i projectes finalitzats
 	 */
-	public DashboardResponse dashboard() {
-		List<Tasca> currentTasks = tasks();
+	public DashboardResponse dashboard(String actorId, boolean admin) {
 		List<Oferta> currentOffers = offers();
 		List<Incidencia> currentIncidencies = incidencies();
-		int openTasks = (int) currentIncidencies.stream().filter(inc -> "Oberta".equalsIgnoreCase(inc.estat())).count()
-			+ (int) currentTasks.stream().filter(task -> "Oberta".equalsIgnoreCase(task.estat())).count();
+		List<Tasca> tasques = admin ? tasks() : actorId == null ? List.of() : findTasksByParticipant(actorId);
+		Integer finalitzades = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM tasques WHERE estat = 'FINALITZADA'", Integer.class);
+		int openTasks = (int) currentIncidencies.stream().filter(inc -> "Oberta".equalsIgnoreCase(inc.estat())).count();
 		int activeOffers = (int) currentOffers.stream().filter(offer -> "Pendent".equalsIgnoreCase(offer.estat())).count();
-		int completedProjects = (int) currentTasks.stream().filter(task -> "Finalitzada".equalsIgnoreCase(task.estat())).count();
-		return new DashboardResponse(openTasks, activeOffers, completedProjects, currentTasks, currentOffers, currentIncidencies);
+		return new DashboardResponse(openTasks, activeOffers, finalitzades != null ? finalitzades : 0, tasques, currentOffers, currentIncidencies);
 	}
 
 	// ==========================================

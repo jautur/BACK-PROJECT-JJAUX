@@ -26,6 +26,15 @@ public class UsuariService {
 	}
 
 	/**
+	 * Llistar els usuaris d'un rol (client, professional o administrador).
+	 * @param rol Rol a filtrar, sense distingir majúscules
+	 * @return Usuaris d'aquell rol
+	 */
+	public List<Usuari> listByRol(String rol) {
+		return catalog.usersByRol(rol);
+	}
+
+	/**
 	 * Troba un usuari pel seu identificador únic.
 	 * @param id Identificador de l'usuari
 	 * @return Usuari si existeix

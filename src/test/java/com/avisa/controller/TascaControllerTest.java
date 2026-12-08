@@ -48,7 +48,7 @@ class TascaControllerTest {
     @DisplayName("GET /api/tasks retorna llista de tasques")
     void haDeLlistarTasques() throws Exception {
         Tasca t = new Tasca("T-1", "Pintura", "Desc", "Pintura", "u-1", "Client", "u-2", "Pro", null, null, null, "100€", LocalDateTime.now(), null, null, null, null);
-        when(tascaService.list()).thenReturn(List.of(t));
+        when(tascaService.listByParticipant("u-1")).thenReturn(List.of(t));
 
         mockMvc.perform(get("/api/tasks")).andExpect(status().isUnauthorized());
         mockMvc.perform(get("/api/tasks").principal(JwtDeProva.sessio("u-1", "CLIENT")))
